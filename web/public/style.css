@@ -165,3 +165,9 @@ ol.queue li.pending { color: var(--dim); }
 .watchlist li { font-size: 12px; margin-bottom: 4px; }
 .plan-foot { margin-top: 18px; }
 .label3d.picked3d { color: var(--hot); font-weight: 700; font-size: 13px; }
+
+/* ---------- runs box ---------- */
+.runs { margin-top: 12px; }
+.runs .cta { width: auto; flex: 1; padding: 7px; font-size: 11px; }
+.runs select { font-size: 11px; padding: 4px; }
+.runs select.grow { flex: 1; margin-left: 0; min-width: 0; }

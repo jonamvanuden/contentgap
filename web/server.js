@@ -184,6 +184,76 @@ app.post("/api/pipeline/stop", (req, res) => {
   res.json({ ok: true });
 });
 
+// ---------- Bluesky runs: start fresh or reload one from history ----------
+
+const RUNS_DIR = path.join(ROOT, "live", "runs");
+let listener = null;
+
+function runIdFor(state) {
+  // older runs have no run_id: derive one from finished_at (local time, like Python's)
+  if (state.run_id) return state.run_id;
+  const d = new Date((state.finished_at || state.updated_at || Date.now() / 1000) * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function archiveCurrentRun() {
+  // keeps runs that finished before history existed
+  try {
+    const state = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+    if (state.phase !== "done" || !state.topics) return;
+    const file = path.join(RUNS_DIR, runIdFor(state) + ".json");
+    if (!fs.existsSync(file)) {
+      fs.mkdirSync(RUNS_DIR, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ ...state, run_id: runIdFor(state) }));
+    }
+  } catch {}
+}
+archiveCurrentRun();
+
+app.get("/api/runs", (req, res) => {
+  let runs = [];
+  try {
+    runs = fs.readdirSync(RUNS_DIR).filter((f) => /^[\d-]+\.json$/.test(f)).sort().reverse().slice(0, 50)
+      .map((f) => {
+        try {
+          const s = JSON.parse(fs.readFileSync(path.join(RUNS_DIR, f), "utf8"));
+          return { id: f.slice(0, -5), lang: s.lang, seconds: s.seconds, posts: s.posts,
+                   topics: (s.topics || []).length, top: (s.topics || []).slice(0, 3).map((t) => t.topic) };
+        } catch { return null; }
+      }).filter(Boolean);
+  } catch {}
+  res.json({ runs, listening: Boolean(listener), current: lastState()?.run_id || null });
+});
+
+app.post("/api/runs/load", (req, res) => {
+  const id = String(req.body?.id || "");
+  if (!/^[\d-]+$/.test(id)) return res.status(400).json({ error: "Bad run id." });
+  if (listener) return res.status(409).json({ error: "A Bluesky run is in progress." });
+  const file = path.join(RUNS_DIR, id + ".json");
+  if (!fs.existsSync(file)) return res.status(404).json({ error: "Run not found." });
+  fs.copyFileSync(file, STATE_FILE);  // the poller picks it up and pushes it to every browser
+  res.json({ ok: true });
+});
+
+app.post("/api/listen", (req, res) => {
+  if (listener) return res.status(409).json({ error: "A Bluesky run is already in progress." });
+  const seconds = Math.min(600, Math.max(30, parseInt(req.body?.seconds, 10) || 300));
+  const lang = ["en", "de", "nl", "fr", "es"].includes(req.body?.lang) ? req.body.lang : "en";
+  let errTail = "";
+  // MODE="" -> no console table (there is no console here); stats still go to live/state.json
+  listener = spawn(pythonExe(), ["-m", "gap.bluesky", "--seconds", String(seconds), "--lang", lang],
+    { cwd: ROOT, env: { ...process.env, MODE: "", PYTHONIOENCODING: "utf-8" } });
+  listener.stdout.on("data", () => {});
+  listener.stderr.on("data", (d) => (errTail = (errTail + d).slice(-3000)));
+  listener.on("error", (e) => { console.error("could not start the listener:", e.message); listener = null; });
+  listener.on("close", (code) => {
+    if (code) console.error("Bluesky run failed:\n" + errTail.trim().split("\n").slice(-6).join("\n"));
+    listener = null;
+  });
+  res.json({ ok: true, seconds, lang });
+});
+
 const server = app.listen(PORT, () => {
   console.log(`contentgap dashboard on http://localhost:${PORT}  (state: ${STATE_FILE})`);
 });

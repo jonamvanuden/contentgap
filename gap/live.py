@@ -25,7 +25,7 @@ STATE_FILE = Path("live") / "state.json"
 
 def write_state(state, path=STATE_FILE):
     """Write atomically (temp file + rename) so the web server never reads half a file."""
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     for _ in range(5):

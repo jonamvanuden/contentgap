@@ -21,11 +21,14 @@ Note: one window shows what's POPULAR now, not what's RISING (that needs earlier
 """
 import argparse, csv, json, logging, os, re, time
 from collections import Counter, defaultdict
+from pathlib import Path
 
 from dotenv import load_dotenv
 from websockets.sync.client import connect
 
 from gap.live import LiveView, write_state
+
+RUNS_DIR = Path("live") / "runs"
 from gap.topics import label_candidates, merge_topics
 
 load_dotenv()
@@ -199,11 +202,13 @@ def main():
         log.info("LLM kept %s topics, dropped %s phrases as chatter/noise", len(topics), dropped)
     topics = topics[: args.top]
 
-    state.update(phase="done", finished_at=time.time(), topics=[{
+    run_id = time.strftime("%Y%m%d-%H%M%S")
+    state.update(phase="done", finished_at=time.time(), run_id=run_id, topics=[{
         "topic": t["topic"], "people": t["people"], "category": t["category"], "kind": t["kind"],
         "audience_hint": t["audience_hint"], "example": t["examples"][0][:200] if t["examples"] else "",
     } for t in topics])
     write_state(state)
+    write_state(state, RUNS_DIR / f"{run_id}.json")  # history: the dashboard can reload old runs
 
     print(f"\nTop {len(topics)} topics ({len(texts)} posts, {args.seconds}s, lang={args.lang}):\n")
     print(f"{'#':>3} {'people':>6}  {'category':<16} {'kind':<9}  topic")

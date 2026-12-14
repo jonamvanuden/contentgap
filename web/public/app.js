@@ -490,6 +490,7 @@ function connect() {
     maxRate = Math.max(maxRate * 0.995, latest, 1);
     coreRate = latest / maxRate;
     renderHud(state);
+    if (state.phase !== lastPhase) loadRuns();
     if (state.phase === "done" && lastPhase !== "done" && view !== "gaps") setView("topics");
     else if (state.phase === "listening" && view !== "live") setView("live");
     else relayout();
@@ -629,3 +630,49 @@ function renderPlan(p) {
 
 const compact = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n));
 renderPicker();
+
+// ---------- runs: start fresh or load one from history ----------
+
+async function loadRuns() {
+  const r = await fetch("/api/runs").then((x) => x.json()).catch(() => null);
+  if (!r) return;
+  const sel = $("run-history");
+  sel.innerHTML = r.runs.length
+    ? r.runs.map((run) => {
+        const d = run.id.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, "$3.$2. $4:$5");
+        const label = `${d} · ${run.lang} · ${run.topics} topics · ${run.top.join(", ")}`;
+        return `<option value="${run.id}" ${run.id === r.current ? "selected" : ""}>${esc(label)}</option>`;
+      }).join("")
+    : `<option value="">no saved runs yet</option>`;
+  const busy = r.listening || state?.phase === "listening" || state?.phase === "labeling";
+  $("run-new").disabled = $("run-load").disabled = busy;
+  $("run-new").textContent = busy ? "Run in progress…" : "Start new run";
+}
+
+$("run-new").addEventListener("click", async () => {
+  $("run-error").textContent = "";
+  const res = await fetch("/api/listen", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seconds: Number($("run-seconds").value), lang: state?.lang || "en" }),
+  });
+  if (!res.ok) $("run-error").textContent = (await res.json().catch(() => ({}))).error || `Error ${res.status}`;
+  selected.clear(); renderPicker();
+  planDismissed = true; $("plan").hidden = true;  // the old plan belongs to another run
+  loadRuns();
+});
+
+$("run-load").addEventListener("click", async () => {
+  const id = $("run-history").value;
+  if (!id) return;
+  $("run-error").textContent = "";
+  const res = await fetch("/api/runs/load", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
+  });
+  if (!res.ok) { $("run-error").textContent = (await res.json().catch(() => ({}))).error || `Error ${res.status}`; return; }
+  selected.clear(); renderPicker();
+  planDismissed = true; $("plan").hidden = true;  // the old plan belongs to another run
+  lastPhase = null;  // so the loaded (finished) run opens in the Topics view
+});
+
+loadRuns();
+setInterval(loadRuns, 10000);
