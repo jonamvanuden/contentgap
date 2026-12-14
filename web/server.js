@@ -70,7 +70,7 @@ app.use(express.urlencoded({ extended: false }));
 const pub = path.join(__dirname, "public");
 app.get("/favicon.ico", (req, res) => res.status(204).end());
 app.get("/login", (req, res) => res.sendFile(path.join(pub, "login.html")));
-app.get("/login.css", (req, res) => res.sendFile(path.join(pub, "style.css")));
+app.get("/login.css", (req, res) => res.sendFile(path.join(pub, "dashboard.css")));
 
 app.post("/login", (req, res) => {
   const ip = req.ip;
@@ -147,6 +147,8 @@ app.post("/api/pipeline", (req, res) => {
     .filter((t) => known.has(t)).slice(0, MAX_TOPICS);
   if (!picked.length) return res.status(400).json({ error: "Pick 1-3 topics from the last Bluesky run." });
   const perSeed = Math.min(5, Math.max(1, parseInt(req.body.perSeed, 10) || 3));
+  const pick = ["top", "spread", "tail"].includes(req.body.pick) ? req.body.pick : "spread";
+  const deep = req.body.deep === true;
   const lang = state.lang || "en";
 
   const context = Object.fromEntries(picked.map((t) => {
@@ -159,7 +161,7 @@ app.post("/api/pipeline", (req, res) => {
                   log: [`starting gap analysis for: ${picked.join(", ")}`] });
 
   const args = ["-m", "gap.pipeline", ...picked, "--per-seed", String(perSeed), "--max-phrases", "15",
-    "--lang", lang, "--country", COUNTRY[lang] || "US", "--advise",
+    "--lang", lang, "--country", COUNTRY[lang] || "US", "--advise", "--pick", pick, ...(deep ? ["--deep"] : []),
     "--context-file", CONTEXT_FILE, "--progress-file", PIPELINE_FILE, "--out", path.join(ROOT, "gaps.csv")];
   let errTail = "";
   child = spawn(pythonExe(), args, { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
@@ -176,7 +178,7 @@ app.post("/api/pipeline", (req, res) => {
     else if (code !== 0 && current.phase !== "error") writePipeline({ ...current, phase: "error", error: errTail.trim().split("\n").slice(-6).join("\n") });
     child = null;
   });
-  res.json({ ok: true, seeds: picked, perSeed });
+  res.json({ ok: true, seeds: picked, perSeed, pick, deep });
 });
 
 app.post("/api/pipeline/stop", (req, res) => {

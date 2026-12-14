@@ -3,110 +3,133 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>contentgap // bluesky live</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="importmap">
-    { "imports": { "three": "/vendor/three/build/three.module.js",
-                   "three/addons/": "/vendor/three/examples/jsm/" } }
-  </script>
+  <title>contentgap</title>
+  <link rel="stylesheet" href="/dashboard.css">
 </head>
 <body>
-  <div id="scene"></div>
-
-  <header class="hud top-left">
-    <div class="brand">CONTENT<span>GAP</span></div>
-    <div class="row"><span id="phase" class="phase">waiting</span><span id="lang" class="dim"></span></div>
-    <div class="progress"><div id="progress-bar"></div></div>
-    <div class="stats">
-      <div><b id="s-posts">0</b><i>posts</i></div>
-      <div><b id="s-rate">0</b><i>posts / s</i></div>
-      <div><b id="s-authors">0</b><i>authors</i></div>
-      <div><b id="s-phrases">0</b><i>phrases</i></div>
-      <div><b id="s-left">–</b><i>left</i></div>
-      <div><b id="s-bots">–</b><i>bots ignored</i></div>
+  <header class="bar">
+    <div class="brand">contentgap</div>
+    <span id="status" class="pill">connecting</span>
+    <div class="spacer"></div>
+    <div class="group">
+      <select id="run-seconds" title="Listen time">
+        <option value="60">1 min</option><option value="180">3 min</option>
+        <option value="300" selected>5 min</option><option value="600">10 min</option>
+      </select>
+      <button id="run-new" class="btn primary">New run</button>
     </div>
-    <canvas id="spark" width="300" height="56"></canvas>
-    <div class="dim small">posts per second</div>
+    <div class="group">
+      <select id="run-history" title="Saved runs"><option value="">History</option></select>
+      <button id="run-load" class="btn">Load</button>
+    </div>
+    <a class="link" href="/galaxy.html">Galaxy view</a>
+    <a class="link" href="/logout">Log out</a>
   </header>
+  <div id="bar-error" class="bar-error" hidden></div>
 
-  <aside class="hud right">
-    <div class="tabs">
-      <button data-view="live" class="active">Live</button>
-      <button data-view="topics" disabled>Topics</button>
-      <button data-view="gaps" disabled>Gaps</button>
-    </div>
-    <section id="panel-live">
-      <div class="picker runs">
-        <div class="picker-row">
-          <button id="run-new" class="cta">Start new run</button>
-          <select id="run-seconds" title="listen time">
-            <option value="60">1 min</option><option value="180">3 min</option>
-            <option value="300" selected>5 min</option><option value="600">10 min</option>
+  <nav class="steps">
+    <button data-step="live" class="active"><b>1</b> Live</button>
+    <button data-step="topics" disabled><b>2</b> Topics</button>
+    <button data-step="analysis" disabled><b>3</b> Analysis</button>
+    <button data-step="plan" disabled><b>4</b> Plan</button>
+  </nav>
+
+  <main>
+    <!-- 1 LIVE -->
+    <section id="step-live">
+      <div class="kpis">
+        <div class="kpi"><span>Posts</span><b id="k-posts">–</b></div>
+        <div class="kpi"><span>Posts / s</span><b id="k-rate">–</b></div>
+        <div class="kpi"><span>Authors</span><b id="k-authors">–</b></div>
+        <div class="kpi"><span>Phrases</span><b id="k-phrases">–</b></div>
+        <div class="kpi"><span>Time left</span><b id="k-left">–</b></div>
+        <div class="kpi wide"><span>Rate</span><svg id="spark" viewBox="0 0 200 32" preserveAspectRatio="none"><polyline id="spark-line"/></svg></div>
+      </div>
+      <div class="progress"><div id="progress"></div></div>
+      <div class="cols">
+        <div class="card">
+          <h2>Rising <small id="window"></small></h2>
+          <table><thead><tr><th>Phrase</th><th class="r">New people</th></tr></thead><tbody id="rising"></tbody></table>
+        </div>
+        <div class="card">
+          <h2>Top right now</h2>
+          <table><thead><tr><th class="r">#</th><th>Δ</th><th>Phrase</th><th class="r">People</th></tr></thead><tbody id="top"></tbody></table>
+        </div>
+      </div>
+      <p id="live-empty" class="empty" hidden>No run yet. Start a new run or load one from history.</p>
+    </section>
+
+    <!-- 2 TOPICS -->
+    <section id="step-topics" hidden>
+      <div class="toolbar">
+        <div id="filters" class="chips"></div>
+        <div class="spacer"></div>
+        <span id="topics-meta" class="muted"></span>
+      </div>
+      <div class="card flush">
+        <table class="select">
+          <thead><tr><th></th><th>Topic</th><th>Category</th><th>Kind</th><th class="r">People</th><th>Audience</th></tr></thead>
+          <tbody id="topics"></tbody>
+        </table>
+      </div>
+      <div class="actionbar">
+        <span id="sel-text" class="muted">Select up to 3 topics</span>
+        <div class="spacer"></div>
+        <label class="muted">Suggestions per topic
+          <select id="per-seed"><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+        </label>
+        <label class="muted" title="Which suggestions from each topic's list (sorted by demand) get checked">Pick
+          <select id="pick">
+            <option value="top">Top (most searched)</option>
+            <option value="spread" selected>Spread (top to tail)</option>
+            <option value="tail">Long tail (less competition)</option>
           </select>
-        </div>
-        <div class="picker-row">
-          <select id="run-history" class="grow"><option value="">history: loading…</option></select>
-          <button id="run-load" class="ghost">Load</button>
-        </div>
-        <div id="run-error" class="error"></div>
+        </label>
+        <label class="muted check" title="Also asks autocomplete for topic + a…z: many more long-tail phrases. No quota, but ~3 min per topic.">
+          <input type="checkbox" id="deep"> Deep
+        </label>
+        <span id="quota" class="muted"></span>
+        <button id="analyze" class="btn primary" disabled>Analyze</button>
       </div>
-      <h3>Rising <span class="dim" id="window"></span></h3>
-      <ol id="rising" class="bars"></ol>
-      <h3>Top right now</h3>
-      <table><tbody id="top"></tbody></table>
     </section>
-    <section id="panel-topics" hidden>
-      <div class="picker">
-        <div class="small dim">click up to 3 topics, then analyze their YouTube gaps</div>
-        <div id="picked" class="picked"></div>
-        <div class="picker-row">
-          <label class="small dim">suggestions / topic
-            <select id="per-seed"><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
-          </label>
-          <span id="quota" class="small dim"></span>
-        </div>
-        <button id="analyze" class="cta" disabled>Analyze gaps</button>
-        <div id="analyze-error" class="error"></div>
+
+    <!-- 3 ANALYSIS -->
+    <section id="step-analysis" hidden>
+      <div class="toolbar">
+        <span id="a-phase" class="pill">idle</span>
+        <span id="a-seeds" class="muted"></span>
+        <div class="spacer"></div>
+        <span id="a-count" class="muted"></span>
+        <button id="a-stop" class="btn" hidden>Stop</button>
       </div>
-      <h3>Topics <span class="dim" id="topic-count"></span></h3>
-      <div id="legend" class="legend"></div>
-      <table class="clickable"><tbody id="topics"></tbody></table>
+      <div class="progress"><div id="a-progress"></div></div>
+      <div class="card flush">
+        <table>
+          <thead><tr><th style="width:28px"></th><th>Search phrase</th><th>Topic</th><th class="r" title="Position in the topic's suggestion list, strongest demand first">List pos</th><th>Result</th></tr></thead>
+          <tbody id="queue"></tbody>
+        </table>
+      </div>
+      <details class="log"><summary>Log</summary><pre id="log"></pre></details>
+      <div id="a-error" class="error" hidden></div>
     </section>
-    <section id="panel-gaps" hidden>
-      <div class="row"><span id="p-phase" class="phase">idle</span><span id="p-seeds" class="dim small"></span></div>
-      <div class="progress"><div id="p-bar"></div></div>
-      <div class="picker-row">
-        <button id="p-stop" class="ghost" hidden>Stop</button>
-        <button id="p-show" class="ghost" hidden>Show course of action</button>
+
+    <!-- 4 PLAN -->
+    <section id="step-plan" hidden>
+      <div class="summary" id="summary"></div>
+      <div class="card flush">
+        <table class="plan">
+          <thead><tr>
+            <th>Action</th><th>When</th><th>Search phrase</th><th>Gap</th>
+            <th class="r">Shorts</th><th class="r">1–3 min</th><th class="r">Long</th><th class="r">Best long</th><th class="r" title="Position in the topic's suggestion list, strongest demand first">List pos</th><th></th>
+          </tr></thead>
+          <tbody id="plan"></tbody>
+        </table>
       </div>
-      <h3>Search phrases</h3>
-      <ol id="p-queue" class="queue"></ol>
-      <h3>Log</h3>
-      <pre id="p-log" class="log"></pre>
+      <div id="watch"></div>
+      <p class="muted small">Actions and timing come from fixed rules on the YouTube data. Reasons and Short ideas are written by the LLM. Click a row for details.</p>
     </section>
-  </aside>
+  </main>
 
-  <footer class="hud bottom-left">
-    <span id="conn" class="conn">connecting…</span>
-    <a href="/logout">logout</a>
-  </footer>
-
-  <div id="tooltip" class="tooltip" hidden></div>
-
-  <div id="plan" class="plan" hidden>
-    <div class="plan-head">
-      <div>
-        <div class="small dim">course of action</div>
-        <h2 id="plan-title">What to make</h2>
-      </div>
-      <button id="plan-close" class="ghost">close</button>
-    </div>
-    <p id="plan-summary" class="plan-summary"></p>
-    <div id="plan-cards" class="cards"></div>
-    <div id="plan-watch"></div>
-    <div class="small dim plan-foot">Actions come from fixed rules on the YouTube data; reasons and Short ideas are written by the LLM.</div>
-  </div>
-
-  <script type="module" src="/app.js"></script>
+  <script src="/dashboard.js"></script>
 </body>
 </html>
