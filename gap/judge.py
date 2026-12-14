@@ -1,24 +1,21 @@
 """LLM judge: does a video title actually answer a search phrase?
 
 The embedding model knows the topic but not the intent ("is this a tutorial?").
-This asks a local LLM via Ollama — free, no quota.
+This asks an LLM — local Ollama (free) or DeepInfra (cheap, fast), see gap/llm.py.
 
 Config in .env (optional):
-  OLLAMA_URL=http://localhost:11434
-  OLLAMA_MODEL=qwen-coder-32b-pro:latest   (qwen2.5vl:latest = faster but more lenient)
+  JUDGE_PROVIDER=ollama                     # or: deepinfra
+  JUDGE_MODEL=qwen-coder-32b-pro:latest     (qwen2.5vl:latest = faster but more lenient)
 
 Test:  python -m gap.judge "claude code tutorial" "Claude Code Explained in 60 Seconds" "24/7 Live stream"
 """
-import json, logging, os, sys
+import logging, sys
 
 import requests
-from dotenv import load_dotenv
 
-load_dotenv()
+from gap.llm import chat_json, settings
+
 log = logging.getLogger("gap")
-
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen-coder-32b-pro:latest")
 
 PROMPT = """A viewer searched YouTube for: "{phrase}"
 
@@ -35,7 +32,7 @@ Answer with JSON: {{"answers": [true/false for each title, in the same order]}}"
 
 
 def judge_titles(phrase, titles):
-    """[True/False per title]. Returns [None, ...] if Ollama fails, so callers can fall back."""
+    """[True/False per title]. Returns [None, ...] if the LLM fails, so callers can fall back."""
     if not titles:
         return []
     numbered = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(titles))
@@ -45,16 +42,10 @@ def judge_titles(phrase, titles):
         "required": ["answers"],
     }
     try:
-        r = requests.post(f"{OLLAMA_URL}/api/chat", json={
-            "model": OLLAMA_MODEL,
-            "messages": [{"role": "user", "content": PROMPT.format(phrase=phrase, titles=numbered)}],
-            "format": schema,          # Ollama forces valid JSON in this shape
-            "stream": False,
-            "options": {"temperature": 0},
-        }, timeout=120)
-        r.raise_for_status()
-        answers = json.loads(r.json()["message"]["content"])["answers"]
-    except (requests.RequestException, ValueError, KeyError) as e:
+        # small context keeps the 32B fully on the GPU (bigger context spilled to CPU)
+        answers = chat_json("judge", PROMPT.format(phrase=phrase, titles=numbered), schema,
+                            num_ctx=4096, timeout=120)["answers"]
+    except (requests.RequestException, ValueError, KeyError, TypeError) as e:
         log.warning("judge failed for %r: %s", phrase, e)
         return [None] * len(titles)
 
@@ -69,6 +60,6 @@ if __name__ == "__main__":
     if len(sys.argv) < 3:
         raise SystemExit('usage: python -m gap.judge "phrase" "title 1" "title 2" ...')
     phrase, titles = sys.argv[1], sys.argv[2:]
-    print(f"model: {OLLAMA_MODEL}")
+    print("judge: %s / %s" % settings("judge"))
     for title, ok in zip(titles, judge_titles(phrase, titles)):
         print(f"{ {True: 'YES', False: ' - ', None: ' ? '}[ok] }  {title}")

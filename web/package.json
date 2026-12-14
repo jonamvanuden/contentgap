@@ -1,0 +1,17 @@
+{
+  "name": "contentgap-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Live Bluesky burst dashboard (Three.js) for contentgap",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-session": "^1.18.1",
+    "three": "^0.171.0",
+    "ws": "^8.18.0"
+  }
+}

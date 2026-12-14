@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>contentgap // bluesky live</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/build/three.module.js",
+                   "three/addons/": "/vendor/three/examples/jsm/" } }
+  </script>
+</head>
+<body>
+  <div id="scene"></div>
+
+  <header class="hud top-left">
+    <div class="brand">CONTENT<span>GAP</span></div>
+    <div class="row"><span id="phase" class="phase">waiting</span><span id="lang" class="dim"></span></div>
+    <div class="progress"><div id="progress-bar"></div></div>
+    <div class="stats">
+      <div><b id="s-posts">0</b><i>posts</i></div>
+      <div><b id="s-rate">0</b><i>posts / s</i></div>
+      <div><b id="s-authors">0</b><i>authors</i></div>
+      <div><b id="s-phrases">0</b><i>phrases</i></div>
+      <div><b id="s-left">–</b><i>left</i></div>
+      <div><b id="s-bots">–</b><i>bots ignored</i></div>
+    </div>
+    <canvas id="spark" width="300" height="56"></canvas>
+    <div class="dim small">posts per second</div>
+  </header>
+
+  <aside class="hud right">
+    <div class="tabs">
+      <button data-view="live" class="active">Live</button>
+      <button data-view="topics" disabled>Topics</button>
+      <button data-view="gaps" disabled>Gaps</button>
+    </div>
+    <section id="panel-live">
+      <h3>Rising <span class="dim" id="window"></span></h3>
+      <ol id="rising" class="bars"></ol>
+      <h3>Top right now</h3>
+      <table><tbody id="top"></tbody></table>
+    </section>
+    <section id="panel-topics" hidden>
+      <div class="picker">
+        <div class="small dim">click up to 3 topics, then analyze their YouTube gaps</div>
+        <div id="picked" class="picked"></div>
+        <div class="picker-row">
+          <label class="small dim">suggestions / topic
+            <select id="per-seed"><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+          </label>
+          <span id="quota" class="small dim"></span>
+        </div>
+        <button id="analyze" class="cta" disabled>Analyze gaps</button>
+        <div id="analyze-error" class="error"></div>
+      </div>
+      <h3>Topics <span class="dim" id="topic-count"></span></h3>
+      <div id="legend" class="legend"></div>
+      <table class="clickable"><tbody id="topics"></tbody></table>
+    </section>
+    <section id="panel-gaps" hidden>
+      <div class="row"><span id="p-phase" class="phase">idle</span><span id="p-seeds" class="dim small"></span></div>
+      <div class="progress"><div id="p-bar"></div></div>
+      <div class="picker-row">
+        <button id="p-stop" class="ghost" hidden>Stop</button>
+        <button id="p-show" class="ghost" hidden>Show course of action</button>
+      </div>
+      <h3>Search phrases</h3>
+      <ol id="p-queue" class="queue"></ol>
+      <h3>Log</h3>
+      <pre id="p-log" class="log"></pre>
+    </section>
+  </aside>
+
+  <footer class="hud bottom-left">
+    <span id="conn" class="conn">connecting…</span>
+    <a href="/logout">logout</a>
+  </footer>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+
+  <div id="plan" class="plan" hidden>
+    <div class="plan-head">
+      <div>
+        <div class="small dim">course of action</div>
+        <h2 id="plan-title">What to make</h2>
+      </div>
+      <button id="plan-close" class="ghost">close</button>
+    </div>
+    <p id="plan-summary" class="plan-summary"></p>
+    <div id="plan-cards" class="cards"></div>
+    <div id="plan-watch"></div>
+    <div class="small dim plan-foot">Actions come from fixed rules on the YouTube data; reasons and Short ideas are written by the LLM.</div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

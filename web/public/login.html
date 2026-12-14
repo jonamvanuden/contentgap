@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>contentgap // login</title>
+  <link rel="stylesheet" href="/login.css">
+</head>
+<body class="login-page">
+  <div class="grid-bg"></div>
+  <form class="login-box" method="post" action="/login">
+    <div class="brand">CONTENT<span>GAP</span></div>
+    <div class="sub">bluesky burst monitor</div>
+    <label>user<input name="username" autocomplete="username" autofocus required></label>
+    <label>password<input name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Enter</button>
+    <div class="error" id="error"></div>
+  </form>
+  <script>
+    const e = new URLSearchParams(location.search).get("error");
+    if (e) document.getElementById("error").textContent =
+      e === "locked" ? "Too many attempts. Wait 10 minutes." : "Wrong user or password.";
+  </script>
+</body>
+</html>

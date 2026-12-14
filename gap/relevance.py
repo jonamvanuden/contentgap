@@ -19,14 +19,19 @@ from functools import lru_cache
 from gap.judge import judge_titles
 
 MODEL_NAME = "intfloat/multilingual-e5-small"   # handles English + German
-ON_TOPIC_FROM = 0.80                            # below = off-topic, judge skips it (calibrate with cat test)
+ON_TOPIC_FROM = 0.81                            # below = off-topic, judge skips it
+                                                # calibrated 14 Dec: cats vs "claude code tutorial" = 0.757-0.802,
+                                                # real Claude Code videos = 0.822-0.889
 FALLBACK_RELEVANT_FROM = 0.85                   # only used when the judge is unavailable
 
 
 @lru_cache(maxsize=1)
 def _model():
     from sentence_transformers import SentenceTransformer  # slow import, load once
-    return SentenceTransformer(MODEL_NAME)
+    try:
+        return SentenceTransformer(MODEL_NAME, local_files_only=True)  # from disk, no network checks
+    except Exception:
+        return SentenceTransformer(MODEL_NAME)  # first run: download
 
 
 def relevance_scores(phrase, titles):
@@ -35,8 +40,9 @@ def relevance_scores(phrase, titles):
         return []
     model = _model()
     # e5 models expect these prefixes
-    q = model.encode("query: " + phrase, normalize_embeddings=True)
-    t = model.encode(["passage: " + title for title in titles], normalize_embeddings=True)
+    q = model.encode("query: " + phrase, normalize_embeddings=True, show_progress_bar=False)
+    t = model.encode(["passage: " + title for title in titles], normalize_embeddings=True,
+                     show_progress_bar=False)
     return [round(float(s), 3) for s in t @ q]
 
 

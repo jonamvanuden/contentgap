@@ -3,3 +3,5 @@
 __pycache__/
 *.csv
 .env
+live/
+web/node_modules/

@@ -8,6 +8,7 @@ log = logging.getLogger("gap")
 
 CACHE_DIR = Path(".cache")
 MIN_DELAY_SECONDS = 1.0
+CACHE_HOURS = 168  # default cache lifetime; the pipeline overrides it with --cache-hours
 AUTOCOMPLETE_URL = "https://suggestqueries.google.com/complete/search"
 
 _last_request_time = 0.0
@@ -44,8 +45,9 @@ def _wait_politely():
     _last_request_time = time.time()
 
 
-def _fetch_json(url, params, default=None, cache_hours=168, retries=3):
+def _fetch_json(url, params, default=None, cache_hours=None, retries=3):
     """GET + parse JSON. Cached on disk, retried with backoff, returns `default` on failure."""
+    cache_hours = CACHE_HOURS if cache_hours is None else cache_hours
     key = hashlib.sha1(json.dumps([url, params], sort_keys=True).encode()).hexdigest()
     cache_file = CACHE_DIR / f"{key}.json"
 
