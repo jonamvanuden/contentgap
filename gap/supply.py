@@ -1,110 +1,159 @@
-"""Step 3 — Supply: which videos already exist for a search phrase.
+"""Step 3 — Supply: which videos already exist for a search phrase (YouTube Data API v3).
 
-Run one phrase:   python -m gap.supply "claude code tutorial"
-Run from demand:  python -m gap.supply --from demand.csv --top 10
+Run one phrase:        python -m gap.supply "claude code tutorial"
+Only under 4 min:      python -m gap.supply "claude code tutorial" --short
+Run from demand.csv:   python -m gap.supply --from demand.csv --top 10 --short
+
+Quota per phrase: search = 100 units, video details = 1 unit, channel subscribers = 1 unit.
+10,000 units/day free. Cached results cost nothing.
 """
-import argparse, csv, hashlib, json, logging, random, time
-from pathlib import Path
+import argparse, csv, logging, os, re
 
-import yt_dlp
+from dotenv import load_dotenv
 
-from urllib.parse import quote_plus
+from gap.http import _fetch_json
 
-UNDER_4_MIN_FILTER = "EgIYAQ%3D%3D"   # YouTube's "Duration: Under 4 minutes" filter
-
-from gap.http import is_youtube_short
-
+load_dotenv()
 log = logging.getLogger("gap")
-CACHE_DIR = Path(".cache")
-SHORTS_CACHE_FILE = CACHE_DIR / "is_short.json"
-MAX_SHORT_SECONDS = 180  # Shorts can be up to 3 min; anything longer is long-form for sure
+
+API = "https://www.googleapis.com/youtube/v3"
+API_KEY = os.environ.get("YOUTUBE_API_KEY")
 
 
-def search_youtube(phrase, max_results=20, retries=2):
-    """Top YouTube search results for `phrase`. Returns [] if yt-dlp breaks."""
-    key = hashlib.sha1(f"search|{phrase}|{max_results}".encode()).hexdigest()
-    cache_file = CACHE_DIR / f"{key}.json"
-    if cache_file.exists():
-        return json.loads(cache_file.read_text(encoding="utf-8"))
+# ---------- YouTube API calls ----------
 
-    options = {"quiet": True, "no_warnings": True, "extract_flat": True, "skip_download": True}
-    for attempt in range(1, retries + 1):
-        try:
-            time.sleep(1 + random.uniform(0, 0.5))
-            with yt_dlp.YoutubeDL(options) as ydl:
-                result = ydl.extract_info(f"ytsearch{max_results}:{phrase}", download=False)
-        except Exception as e:  # yt-dlp raises all kinds of things when YouTube changes
-            log.warning("yt-dlp failed (%s/%s) for %r: %s", attempt, retries, phrase, e)
-            time.sleep(2 ** attempt)
-            continue
-
-        videos = []
-        for position, e in enumerate(result.get("entries") or []):
-            if not e or not e.get("id"):
-                continue
-            videos.append({
-                "position": position,
-                "video_id": e["id"],
-                "title": e.get("title") or "",
-                "channel": e.get("channel") or e.get("uploader") or "",
-                "duration_s": e.get("duration"),
-                "views": e.get("view_count"),
-                "url": e.get("url") or "",
-            })
-        CACHE_DIR.mkdir(exist_ok=True)
-        cache_file.write_text(json.dumps(videos, ensure_ascii=False), encoding="utf-8")
-        return videos
-
-    log.error("yt-dlp gave up on %r. If this keeps happening: pip install -U yt-dlp", phrase)
-    return []
+def search_video_ids(phrase, max_results=20, under_4_min=False, lang="en", country="US"):
+    """IDs of the top search results, in YouTube's order. Costs 100 units."""
+    params = {
+        "part": "id",
+        "q": phrase,
+        "type": "video",
+        "maxResults": min(max_results, 50),
+        "relevanceLanguage": lang,
+        "regionCode": country,
+        "key": API_KEY,
+    }
+    if under_4_min:
+        params["videoDuration"] = "short"  # YouTube's own "under 4 minutes" filter
+    data = _fetch_json(f"{API}/search", params, default={})
+    return [item["id"]["videoId"] for item in data.get("items", [])]
 
 
-def _load_shorts_cache():
-    if SHORTS_CACHE_FILE.exists():
-        return json.loads(SHORTS_CACHE_FILE.read_text(encoding="utf-8"))
-    return {}
+def get_video_details(video_ids):
+    """Title, channel, date, duration, views for up to 50 videos. Costs 1 unit."""
+    if not video_ids:
+        return {}
+    data = _fetch_json(f"{API}/videos", {
+        "part": "snippet,contentDetails,statistics",
+        "id": ",".join(video_ids[:50]),
+        "key": API_KEY,
+    }, default={})
+    return {item["id"]: item for item in data.get("items", [])}
 
 
-def mark_shorts(videos):
-    """Adds "is_short" to each video. Only asks YouTube when it can't tell from the data."""
-    cache = _load_shorts_cache()
+def get_channel_subscribers(channel_ids):
+    """{channel_id: subscriber_count} for up to 50 channels. Costs 1 unit."""
+    ids = list(dict.fromkeys(channel_ids))[:50]  # unique, keep order
+    if not ids:
+        return {}
+    data = _fetch_json(f"{API}/channels", {
+        "part": "statistics",
+        "id": ",".join(ids),
+        "key": API_KEY,
+    }, default={})
+    subs = {}
+    for item in data.get("items", []):
+        count = item["statistics"].get("subscriberCount")  # hidden on some channels
+        subs[item["id"]] = int(count) if count is not None else None
+    return subs
+
+
+# ---------- helpers ----------
+
+def iso_duration_to_seconds(text):
+    """'PT1H2M5S' -> 3725. YouTube returns durations in this ISO 8601 format."""
+    m = re.fullmatch(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", text or "")
+    if not m:
+        return None
+    d, h, mi, s = (int(x or 0) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + s
+
+
+def video_format(seconds):
+    """The API has no 'is Short' flag, so we go by length.
+
+    short     <= 60s   almost always a Short
+    short-ish <= 180s  could be a Short (max 3 min) or a short normal video
+    long      >  180s  never a Short
+    """
+    if seconds is None:
+        return "?"
+    if seconds <= 60:
+        return "short"
+    if seconds <= 180:
+        return "short-ish"
+    return "long"
+
+
+# ---------- main logic ----------
+
+def get_supply(phrase, max_results=20, under_4_min=False, lang="en", country="US"):
+    """Top videos for `phrase`, with details and channel size, in search order."""
+    ids = search_video_ids(phrase, max_results, under_4_min, lang, country)
+    details = get_video_details(ids)
+
+    videos = []
+    for position, vid in enumerate(ids):
+        d = details.get(vid)
+        if not d:
+            continue  # deleted/private between search and details
+        seconds = iso_duration_to_seconds(d["contentDetails"].get("duration"))
+        views = d.get("statistics", {}).get("viewCount")
+        videos.append({
+            "position": position,
+            "video_id": vid,
+            "title": d["snippet"]["title"],
+            "channel": d["snippet"]["channelTitle"],
+            "channel_id": d["snippet"]["channelId"],
+            "published": d["snippet"]["publishedAt"][:10],
+            "duration_s": seconds,
+            "views": int(views) if views is not None else None,
+            "format": video_format(seconds),
+            "url": f"https://www.youtube.com/watch?v={vid}",
+        })
+
+    subs = get_channel_subscribers([v["channel_id"] for v in videos])
     for v in videos:
-        if "/shorts/" in v["url"]:
-            v["is_short"] = True
-        elif v["duration_s"] and v["duration_s"] > MAX_SHORT_SECONDS:
-            v["is_short"] = False
-        elif v["video_id"] in cache:
-            v["is_short"] = cache[v["video_id"]]
-        else:
-            v["is_short"] = is_youtube_short(v["video_id"])
-            if v["is_short"] is not None:
-                cache[v["video_id"]] = v["is_short"]
-    CACHE_DIR.mkdir(exist_ok=True)
-    SHORTS_CACHE_FILE.write_text(json.dumps(cache), encoding="utf-8")
+        v["subscribers"] = subs.get(v["channel_id"])
     return videos
 
 
-def get_supply(phrase, max_results=20):
-    return mark_shorts(search_youtube(phrase, max_results))
-
-
-def print_videos(phrase, videos):
-    print(f"\n=== {phrase} ===")
-    print(f"{'#':>2} {'type':<5} {'views':>10} {'dur':>6}  title")
+def print_videos(phrase, videos, under_4_min):
+    label = " (under 4 min)" if under_4_min else ""
+    shorts = sum(1 for v in videos if v["format"] == "short")
+    print(f"\n=== {phrase}{label}: {shorts}/{len(videos)} short ===")
+    print(f"{'#':>2} {'format':<9} {'views':>11} {'subs':>10} {'dur':>6} {'published':<10}  {'channel':<20} title")
     for v in videos:
-        kind = {True: "SHORT", False: "long", None: "?"}[v["is_short"]]
         views = f"{v['views']:,}" if v["views"] is not None else "-"
-        dur = f"{v['duration_s']:.0f}s" if v["duration_s"] else "-"
-        print(f"{v['position']:>2} {kind:<5} {views:>10} {dur:>6}  {v['title'][:60]}")
+        subs = f"{v['subscribers']:,}" if v.get("subscribers") is not None else "-"
+        dur = f"{v['duration_s']}s" if v["duration_s"] is not None else "-"
+        print(f"{v['position']:>2} {v['format']:<9} {views:>11} {subs:>10} {dur:>6} {v['published']:<10}  "
+              f"{v['channel'][:20]:<20} {v['title'][:45]}")
 
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if not API_KEY:
+        raise SystemExit("YOUTUBE_API_KEY missing: put it in .env")
+
     ap = argparse.ArgumentParser()
     ap.add_argument("phrase", nargs="?", help="single phrase to check")
     ap.add_argument("--from", dest="demand_csv", help="read phrases from demand.csv")
     ap.add_argument("--top", type=int, default=10, help="how many phrases from demand.csv")
-    ap.add_argument("--results", type=int, default=20, help="videos per phrase")
+    ap.add_argument("--results", type=int, default=20, help="videos per phrase (max 50)")
+    ap.add_argument("--short", action="store_true", help="only videos under 4 minutes")
+    ap.add_argument("--lang", default="en")
+    ap.add_argument("--country", default="US")
     ap.add_argument("--out", default="supply.csv")
     args = ap.parse_args()
 
@@ -114,16 +163,17 @@ def main():
         with open(args.demand_csv, encoding="utf-8") as f:
             phrases = [row["phrase"] for row in csv.DictReader(f)][: args.top]
     else:
-        ap.error('give a phrase or --from demand.csv')
+        ap.error("give a phrase or --from demand.csv")
 
     rows = []
     for phrase in phrases:
-        videos = get_supply(phrase, args.results)
-        print_videos(phrase, videos)
-        rows += [{"phrase": phrase, **v} for v in videos]
+        videos = get_supply(phrase, args.results, args.short, args.lang, args.country)
+        print_videos(phrase, videos, args.short)
+        rows += [{"phrase": phrase, "under_4_min": args.short, **v} for v in videos]
 
     with open(args.out, "w", newline="", encoding="utf-8") as f:
-        fields = ["phrase", "position", "video_id", "title", "channel", "duration_s", "views", "is_short", "url"]
+        fields = ["phrase", "under_4_min", "position", "video_id", "title", "channel", "channel_id",
+                  "subscribers", "published", "duration_s", "views", "format", "url"]
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
